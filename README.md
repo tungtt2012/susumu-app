@@ -49,8 +49,8 @@ Vào trang **[Releases](https://github.com/tungtt2012/susumu-app/releases/latest
 - Đánh dấu **Đã thuộc (✓)** và **Khó nhớ (★)** để lọc riêng những từ/chữ hay quên khi ôn tập.
 
 ### 6. Nhắc học thông minh
-- **Trên Windows:** Thẻ nhắc học nhỏ gọn ở góc màn hình theo tần suất và khung giờ bạn chọn; hỗ trợ chọn **4 góc màn hình**, bật/tắt **nét vẽ Kanji**, xem đầy đủ ví dụ & bấm nghe ngay trên thông báo, chạy ngầm ở khay hệ thống và khởi động cùng Windows.
-- **Trên Android:** Thông báo nhắc học định kỳ kèm thẻ Kanji trực quan và nút đánh dấu nhanh *Đã thuộc / Khó nhớ*.
+- **Trên Windows:** Thẻ nhắc học nhỏ gọn ở góc màn hình theo tần suất và khung giờ bạn chọn; hỗ trợ chọn **4 góc màn hình**, bật/tắt **nét vẽ Kanji**, xem đầy đủ ví dụ & bấm nghe ngay trên thông báo, chuyển nhanh **Thẻ trước / Thẻ tiếp**, chạy ngầm ở khay hệ thống và khởi động cùng Windows.
+- **Trên Android:** Thông báo nhắc học định kỳ kèm thẻ Kanji trực quan, nút đánh dấu nhanh *Đã thuộc / Khó nhớ* và chuyển **Thẻ trước / Thẻ tiếp** ngay trên thông báo.
 
 ### 7. Giao diện dịu mắt & Tìm kiếm toàn bộ
 - **8 chủ đề sáng/tối:** Kem giấy, Anh đào, Matcha, Biển nhạt, Khoai môn, Mực sumi, Rêu đậm, Chocolate.
