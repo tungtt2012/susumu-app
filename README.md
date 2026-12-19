@@ -14,7 +14,7 @@
   - Bộ cài chỉ gồm giao diện, dữ liệu sách/đề thi và ảnh đề.
   - Khi mở app, Susumu tự động tải 7 gói audio từ Google Drive (`tts`, `minna`, `shinkanzen`, `marugoto`, `official`, `nook`, `topic_listening`) về `%LOCALAPPDATA%\Susumu\audio\` kèm kiểm tra mã SHA-256.
 - **Thông báo góc phải dưới màn hình không cướp focus**:
-  - Hiển thị popup góc phải dưới theo lịch **Nhắc học định kỳ**, đồng bộ theo 8 theme của Susumu (Kem giấy, Anh đào, Matcha, Sumi…).
+  - Hiển thị popup ở **4 góc màn hình** (chọn trong Cài đặt: dưới phải / trên phải / dưới trái / trên trái) theo lịch **Nhắc học định kỳ**, đồng bộ theo 8 theme của Susumu (Kem giấy, Anh đào, Matcha, Sumi…).
   - **Với Kanji**: hiển thị chữ Kanji lớn kèm **hoạt ảnh nét viết SVG có đánh số thứ tự nét**, âm Hán Việt, On/Kun, nghĩa đầy đủ và **toàn bộ danh sách ví dụ** (bấm loa nghe trực tiếp từng từ).
   - Tương tác ngay trên thẻ thông báo: `✓ Đã thuộc`, `★ Khó nhớ`, `🔊 Nghe`, `Xem chi tiết`, `→ Tiếp`.
 - **Chạy ngầm ở khay hệ thống (System Tray)**:

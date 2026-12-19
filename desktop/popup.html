@@ -197,7 +197,7 @@
         const res = await fetch('/data/kanji_index.json');
         const data = await res.json();
         const map = new Map();
-        for (const item of (data.items || data || [])) {
+        for (const item of (data.kanji || data.items || data || [])) {
           if (item.char) map.set(item.char, item);
         }
         kanjiIndexCache = map;
@@ -352,7 +352,8 @@
         });
       });
 
-      const svgName = full.svg || (char ? `${char.codePointAt(0).toString(16).padStart(5, '0')}.svg` : '');
+      const rawSvg = full.svg || (char ? char.codePointAt(0).toString(16).padStart(5, '0') : '');
+      const svgName = rawSvg ? (rawSvg.endsWith('.svg') ? rawSvg : `${rawSvg}.svg`) : '';
       if (svgName) {
         try {
           const res = await fetch(`/data/kanji_svg/${svgName}`);

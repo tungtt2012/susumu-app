@@ -2,9 +2,11 @@
 """Susumu Desktop — Ứng dụng học tiếng Nhật độc lập cho Windows."""
 from __future__ import annotations
 
+import argparse
 import ctypes
 import hashlib
 import json
+import logging
 import os
 import socket
 import sys
@@ -48,8 +50,32 @@ WS_EX_TOOLWINDOW = 0x00000080
 WS_EX_NOACTIVATE = 0x08000000
 SWP_NOACTIVATE = 0x0010
 SWP_SHOWWINDOW = 0x0040
-HWND_TOPMOST = -1
+HWND_TOPMOST = wintypes.HWND(-1)
 SPI_GETWORKAREA = 0x0030
+
+_user32 = ctypes.WinDLL("user32", use_last_error=True)
+_user32.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
+_user32.FindWindowW.restype = wintypes.HWND
+_user32.GetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int]
+_user32.GetWindowLongW.restype = ctypes.c_long
+_user32.SetWindowLongW.argtypes = [wintypes.HWND, ctypes.c_int, ctypes.c_long]
+_user32.SetWindowLongW.restype = ctypes.c_long
+_user32.SetWindowPos.argtypes = [
+    wintypes.HWND, wintypes.HWND,
+    ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+    wintypes.UINT,
+]
+_user32.SetWindowPos.restype = wintypes.BOOL
+_user32.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+_user32.ShowWindow.restype = wintypes.BOOL
+_user32.GetDpiForWindow.argtypes = [wintypes.HWND]
+_user32.GetDpiForWindow.restype = wintypes.UINT
+_user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+_user32.GetWindowRect.restype = wintypes.BOOL
+_user32.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
+_user32.SystemParametersInfoW.restype = wintypes.BOOL
+
+LOG = logging.getLogger("susumu.desktop")
 
 DESKTOP_BRIDGE_SCRIPT = """<script>
 (function () {
@@ -143,7 +169,7 @@ def toggle_autostart() -> bool:
 
 def get_work_area() -> tuple[int, int, int, int]:
     rect = wintypes.RECT()
-    ctypes.windll.user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(rect), 0)
+    _user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(rect), 0)
     return rect.left, rect.top, rect.right, rect.bottom
 
 
@@ -152,14 +178,14 @@ def get_popup_hwnd(popup_win) -> int:
         native = getattr(popup_win, "native", None)
         if native is not None and hasattr(native, "Handle"):
             return int(native.Handle.ToInt64())
-    except Exception:
-        pass
-    return int(ctypes.windll.user32.FindWindowW(None, POPUP_TITLE) or 0)
+    except Exception as exc:
+        LOG.warning("native Handle error: %s", exc)
+    return int(_user32.FindWindowW(None, POPUP_TITLE) or 0)
 
 
 def get_dpi_scale(hwnd: int) -> float:
     try:
-        dpi = ctypes.windll.user32.GetDpiForWindow(hwnd)
+        dpi = _user32.GetDpiForWindow(hwnd)
         if dpi and dpi > 0:
             return float(dpi) / 96.0
     except Exception:
@@ -168,27 +194,39 @@ def get_dpi_scale(hwnd: int) -> float:
 
 
 def apply_popup_no_activate_style(popup_win) -> int:
-    user32 = ctypes.windll.user32
     hwnd = get_popup_hwnd(popup_win)
     if hwnd:
-        ex_style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-        user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+        ex_style = _user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        _user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
     return hwnd
 
 
-def position_popup_no_activate(popup_win, width_dip: int, height_dip: int) -> None:
-    user32 = ctypes.windll.user32
+def position_popup_no_activate(
+    popup_win, width_dip: int, height_dip: int, position: str = "bottom-right"
+) -> tuple[int, int, int, int] | None:
     hwnd = apply_popup_no_activate_style(popup_win)
     if not hwnd:
-        return
+        LOG.warning("position_popup_no_activate: hwnd not found")
+        return None
     scale = get_dpi_scale(hwnd)
     width = int(round(width_dip * scale))
     height = int(round(height_dip * scale))
     margin = int(round(16 * scale))
     left, top, right, bottom = get_work_area()
-    x = max(left + 8, right - width - margin)
-    y = max(top + 8, bottom - height - margin)
-    user32.SetWindowPos(
+    pos = (position or "bottom-right").strip().lower()
+    if pos == "top-left":
+        x = left + margin
+        y = top + margin
+    elif pos == "top-right":
+        x = max(left + 8, right - width - margin)
+        y = top + margin
+    elif pos == "bottom-left":
+        x = left + margin
+        y = max(top + 8, bottom - height - margin)
+    else:
+        x = max(left + 8, right - width - margin)
+        y = max(top + 8, bottom - height - margin)
+    ok = _user32.SetWindowPos(
         hwnd,
         HWND_TOPMOST,
         x,
@@ -197,27 +235,46 @@ def position_popup_no_activate(popup_win, width_dip: int, height_dip: int) -> No
         height,
         SWP_NOACTIVATE | SWP_SHOWWINDOW,
     )
-    user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+    _user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+    LOG.info("position_popup pos=%s hwnd=%s ok=%s rect=(%s,%s,%s,%s)", pos, hwnd, ok, x, y, width, height)
+    return (x, y, x + width, y + height)
+
+
+def get_popup_rect(popup_win) -> tuple[int, int, int, int] | None:
+    hwnd = get_popup_hwnd(popup_win)
+    if not hwnd:
+        return None
+    rect = wintypes.RECT()
+    if _user32.GetWindowRect(hwnd, ctypes.byref(rect)):
+        return (rect.left, rect.top, rect.right, rect.bottom)
+    return None
 
 
 def hide_popup_window(popup_win) -> None:
     try:
         hwnd = get_popup_hwnd(popup_win)
         if hwnd:
-            ctypes.windll.user32.ShowWindow(hwnd, SW_HIDE)
+            _user32.ShowWindow(hwnd, SW_HIDE)
         else:
             popup_win.hide()
-    except Exception:
-        pass
+    except Exception as exc:
+        LOG.warning("hide_popup_window error: %s", exc)
 
 
 class SusumuDesktopApp:
-    def __init__(self) -> None:
+    def __init__(self, test_popup: bool = False) -> None:
         USER_DATA_DIR.mkdir(parents=True, exist_ok=True)
         AUDIO_DIR.mkdir(parents=True, exist_ok=True)
         TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
         WEBVIEW_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+        logging.basicConfig(
+            filename=str(USER_DATA_DIR / "desktop.log"),
+            level=logging.INFO,
+            format="%(asctime)s %(levelname)s %(message)s",
+            encoding="utf-8",
+        )
 
+        self.test_popup = test_popup
         self.audio_manager = DesktopAudioManager(AUDIO_DIR)
         self.port = find_free_port()
         self.base_url = f"http://127.0.0.1:{self.port}"
@@ -239,7 +296,10 @@ class SusumuDesktopApp:
         @app.get("/")
         def index():
             html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
-            html = html.replace("</body>", f"{DESKTOP_BRIDGE_SCRIPT}\n</body>")
+            if "</head>" in html:
+                html = html.replace("</head>", f"{DESKTOP_BRIDGE_SCRIPT}\n</head>", 1)
+            else:
+                html = html.replace("</body>", f"{DESKTOP_BRIDGE_SCRIPT}\n</body>", 1)
             return HTMLResponse(html)
 
         @app.get("/desktop/popup.html")
@@ -292,6 +352,7 @@ class SusumuDesktopApp:
 
         @app.get("/api/desktop/popup-current")
         def popup_current():
+            self.popup_ready = True
             return JSONResponse(self.last_payload or {})
 
         @app.post("/api/desktop/notify")
@@ -349,19 +410,21 @@ class SusumuDesktopApp:
         is_kanji = payload.get("topic") == "kanji"
         width_dip = 410
         height_dip = 490 if is_kanji else 260
+        position = payload.get("position") or "bottom-right"
 
         def _do():
             try:
                 self.popup_win.evaluate_js("window.loadLatestNotification && window.loadLatestNotification()")
-                time.sleep(0.14)
-                position_popup_no_activate(self.popup_win, width_dip, height_dip)
-            except Exception:
-                pass
+                time.sleep(0.18)
+                position_popup_no_activate(self.popup_win, width_dip, height_dip, position=position)
+            except Exception as exc:
+                LOG.exception("_display_popup error: %s", exc)
 
         threading.Thread(target=_do, daemon=True).start()
 
     def show_popup(self, payload: dict) -> None:
         self.last_payload = payload
+        LOG.info("show_popup topic=%s popup_ready=%s", payload.get("topic"), self.popup_ready)
         if self.popup_ready:
             self._display_popup(payload)
 
@@ -474,8 +537,49 @@ class SusumuDesktopApp:
         def on_started():
             self.start_tray()
             # Tự động bắt đầu tải gói audio thiếu sau khi mở app
-            if not self.audio_manager.all_ready():
+            if not self.test_popup and not self.audio_manager.all_ready():
                 self.audio_manager.start()
+            if self.test_popup:
+                def _run_test():
+                    time.sleep(2.0)
+                    bridge_ok = self.main_win.evaluate_js(
+                        "Boolean(window.DesktopNotify && window.DesktopAudioDownload)"
+                    )
+                    self.show_popup({
+                        "topic": "kanji",
+                        "section": "Kanji",
+                        "head": "日",
+                        "title": "日",
+                        "theme": "kem",
+                        "audioText": "にち",
+                        "card": {"char": "日", "hanviet": "NHẬT"},
+                        "payload": {"bookId": "minna-1", "lessonNo": 1},
+                        "metaLines": ["Minna 1 · Bài 1"],
+                    })
+                    time.sleep(1.5)
+                    rect = get_popup_rect(self.popup_win)
+                    work = get_work_area()
+                    info = self.popup_win.evaluate_js(
+                        "({hasSvg: !!document.querySelector('#strokeHost svg'), "
+                        "examples: document.querySelectorAll('.ex-row').length, "
+                        "bodyLen: (document.getElementById('body')?.innerText || '').length})"
+                    )
+                    print(f"TEST_RESULT bridge_ok={bridge_ok} work={work} rect={rect} info={info}")
+                    self.quitting = True
+                    try:
+                        if self.tray_icon:
+                            self.tray_icon.stop()
+                    except Exception:
+                        pass
+                    try:
+                        self.popup_win.destroy()
+                    except Exception:
+                        pass
+                    try:
+                        self.main_win.destroy()
+                    except Exception:
+                        pass
+                threading.Thread(target=_run_test, daemon=True).start()
 
         webview.start(
             on_started,
@@ -486,7 +590,10 @@ class SusumuDesktopApp:
 
 
 def main() -> int:
-    app = SusumuDesktopApp()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--test-popup", action="store_true")
+    args = parser.parse_args()
+    app = SusumuDesktopApp(test_popup=args.test_popup)
     app.run()
     return 0
 
