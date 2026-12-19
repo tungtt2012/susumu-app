@@ -1,16 +1,12 @@
 # Susumu Desktop (Windows)
 
-Ứng dụng học tiếng Nhật **Susumu** dành cho Windows — cài đặt trực tiếp vào Start Menu & Desktop, chạy qua `pythonw.exe` có chữ ký số chính thức (tương thích Windows 11 Smart App Control).
+Ứng dụng học tiếng Nhật **Susumu** cho Windows — đóng gói thành 1 file cài đặt chuẩn **`Susumu-Setup.exe`** (Inno Setup), bấm *Next → Install* như mọi phần mềm Windows khác.
 
 ## Cài đặt & Sử dụng
 
-1. Vào mục **[Releases](https://github.com/tungtt2012/susumu-desktop/releases/latest)** và tải **`Susumu-Windows-Installer.zip`** (~203.1 MB).
-2. Giải nén file `.zip`, mở thư mục `Susumu-Installer` và chạy **`Install-Susumu.cmd`**.
-3. Bộ cài sẽ tự động:
-   - Kiểm tra Python 3.10+ (tự cài bản chính thức nếu máy chưa có).
-   - Cài Susumu vào `%LOCALAPPDATA%\Programs\Susumu\`.
-   - Tạo shortcut **Susumu** trên **Desktop** và **Start Menu**, đăng ký mục gỡ cài đặt trong **Windows Settings → Apps**.
-   - Tự mở app ngay sau khi cài xong.
+1. Vào mục **[Releases](https://github.com/tungtt2012/susumu-desktop/releases/latest)** và tải **`Susumu-Setup.exe`** (~238.1 MB).
+2. Chạy **`Susumu-Setup.exe`** (nếu Windows SmartScreen hiện cảnh báo do file chưa mua chứng thư ký số, bấm **More info → Run anyway**).
+3. Trình cài đặt sẽ cài Susumu vào `%LOCALAPPDATA%\Programs\Susumu\`, tạo biểu tượng trên **Desktop**, **Start Menu** và mục gỡ cài đặt trong **Windows Settings → Apps**.
 
 ## Tính năng nổi bật
 
@@ -25,6 +21,13 @@
   - Bấm `×` trên cửa sổ chính sẽ thu nhỏ xuống khay hệ thống để tiếp tục nhắc học đúng giờ.
   - Chuột phải biểu tượng khay hệ thống để: **Mở Susumu**, **Gửi thông báo ngay**, bật/tắt **Khởi động cùng Windows**, hoặc **Thoát hẳn**.
 
-## Gỡ cài đặt
+## Tự build từ mã nguồn
 
-- Mở **Windows Settings → Apps → Installed apps → Susumu - Học tiếng Nhật → Uninstall** (hoặc chạy `Uninstall-Susumu.cmd` trong `%LOCALAPPDATA%\Programs\Susumu\`).
+Yêu cầu Python 3.11+, Inno Setup 6 (`ISCC.exe`) và thư mục `tools/study_app/{web,data,official_media}` từ repo gốc:
+
+```powershell
+pip install -r desktop/requirements.txt
+python -X utf8 desktop/build_windows.py
+```
+
+Kết quả build nằm tại `build/susumu_windows/Susumu-Setup.exe`.
