@@ -1,0 +1,438 @@
+# -*- coding: utf-8 -*-
+"""Susumu Desktop — Ứng dụng học tiếng Nhật độc lập cho Windows."""
+from __future__ import annotations
+
+import ctypes
+import hashlib
+import json
+import os
+import socket
+import sys
+import threading
+import time
+import winreg
+from ctypes import wintypes
+from pathlib import Path
+
+import edge_tts
+import pystray
+import uvicorn
+import webview
+from fastapi import FastAPI, Query, Request
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from PIL import Image
+
+FROZEN = getattr(sys, "frozen", False)
+BASE_DIR = Path(sys._MEIPASS) if FROZEN else Path(__file__).resolve().parents[1]
+DESKTOP_DIR = (BASE_DIR / "desktop") if FROZEN else Path(__file__).resolve().parent
+sys.path.insert(0, str(DESKTOP_DIR))
+
+from audio_packs import DesktopAudioManager  # noqa: E402
+
+WEB_DIR = BASE_DIR / "web"
+DATA_DIR = BASE_DIR / "data"
+OFFICIAL_MEDIA_DIR = BASE_DIR / "official_media"
+USER_DATA_DIR = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "Susumu"
+AUDIO_DIR = USER_DATA_DIR / "audio"
+TTS_CACHE_DIR = USER_DATA_DIR / "audio_cache"
+WEBVIEW_STORAGE_DIR = USER_DATA_DIR / "webview"
+
+MAIN_TITLE = "Susumu — Học tiếng Nhật"
+POPUP_TITLE = "Susumu Noti"
+
+SW_HIDE = 0
+SW_SHOWNOACTIVATE = 4
+GWL_EXSTYLE = -20
+WS_EX_TOOLWINDOW = 0x00000080
+WS_EX_NOACTIVATE = 0x08000000
+SWP_NOACTIVATE = 0x0010
+SWP_SHOWWINDOW = 0x0040
+HWND_TOPMOST = -1
+SPI_GETWORKAREA = 0x0030
+
+DESKTOP_BRIDGE_SCRIPT = """<script>
+(function () {
+  function syncPost(url, bodyObj) {
+    try {
+      var xhr = new XMLHttpRequest();
+      xhr.open('POST', url, false);
+      xhr.setRequestHeader('Content-Type', 'application/json');
+      xhr.send(JSON.stringify(bodyObj || {}));
+      if (xhr.status >= 200 && xhr.status < 300) {
+        return JSON.parse(xhr.responseText || '{}');
+      }
+    } catch (_) {}
+    return null;
+  }
+  function syncGetText(url) {
+    try {
+      var xhr = new XMLHttpRequest();
+      xhr.open('GET', url, false);
+      xhr.send(null);
+      if (xhr.status >= 200 && xhr.status < 300) return xhr.responseText || '';
+    } catch (_) {}
+    return '';
+  }
+  window.DesktopNotify = {
+    show: function (payloadJson) {
+      var res = syncPost('/api/desktop/notify', { payload: payloadJson });
+      return !!(res && res.ok);
+    }
+  };
+  window.DesktopAudioDownload = {
+    status: function () {
+      return syncGetText('/api/desktop/audio/status');
+    },
+    start: function () {
+      syncPost('/api/desktop/audio/start', {});
+    },
+    retry: function () {
+      syncPost('/api/desktop/audio/retry', {});
+    }
+  };
+})();
+</script>"""
+
+
+def find_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        return int(s.getsockname()[1])
+
+
+def is_autostart_enabled() -> bool:
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Run",
+            0,
+            winreg.KEY_READ,
+        ) as key:
+            val, _ = winreg.QueryValueEx(key, "Susumu")
+            return bool(val)
+    except OSError:
+        return False
+
+
+def toggle_autostart() -> bool:
+    reg_path = r"Software\Microsoft\Windows\CurrentVersion\Run"
+    enabled = is_autostart_enabled()
+    try:
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER, reg_path, 0, winreg.KEY_SET_VALUE
+        ) as key:
+            if enabled:
+                try:
+                    winreg.DeleteValue(key, "Susumu")
+                except FileNotFoundError:
+                    pass
+                return False
+            exe_cmd = f'"{sys.executable}"' if FROZEN else f'"{sys.executable}" "{Path(__file__).resolve()}"'
+            winreg.SetValueEx(key, "Susumu", 0, winreg.REG_SZ, exe_cmd)
+            return True
+    except OSError:
+        return enabled
+
+
+def get_work_area() -> tuple[int, int, int, int]:
+    rect = wintypes.RECT()
+    ctypes.windll.user32.SystemParametersInfoW(SPI_GETWORKAREA, 0, ctypes.byref(rect), 0)
+    return rect.left, rect.top, rect.right, rect.bottom
+
+
+def position_popup_no_activate(width: int, height: int) -> None:
+    user32 = ctypes.windll.user32
+    hwnd = user32.FindWindowW(None, POPUP_TITLE)
+    if not hwnd:
+        return
+    ex_style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+    user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+    left, top, right, bottom = get_work_area()
+    x = max(left + 8, right - width - 16)
+    y = max(top + 8, bottom - height - 16)
+    user32.SetWindowPos(
+        hwnd,
+        HWND_TOPMOST,
+        x,
+        y,
+        width,
+        height,
+        SWP_NOACTIVATE | SWP_SHOWWINDOW,
+    )
+    user32.ShowWindow(hwnd, SW_SHOWNOACTIVATE)
+
+
+def hide_popup_window(popup_win) -> None:
+    try:
+        hwnd = ctypes.windll.user32.FindWindowW(None, POPUP_TITLE)
+        if hwnd:
+            ctypes.windll.user32.ShowWindow(hwnd, SW_HIDE)
+        else:
+            popup_win.hide()
+    except Exception:
+        pass
+
+
+class SusumuDesktopApp:
+    def __init__(self) -> None:
+        USER_DATA_DIR.mkdir(parents=True, exist_ok=True)
+        AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+        TTS_CACHE_DIR.mkdir(parents=True, exist_ok=True)
+        WEBVIEW_STORAGE_DIR.mkdir(parents=True, exist_ok=True)
+
+        self.audio_manager = DesktopAudioManager(AUDIO_DIR)
+        self.port = find_free_port()
+        self.base_url = f"http://127.0.0.1:{self.port}"
+        self.main_win = None
+        self.popup_win = None
+        self.tray_icon = None
+        self.quitting = False
+        self.last_payload: dict | None = None
+
+    def create_fastapi(self) -> FastAPI:
+        app = FastAPI(title="Susumu Desktop", docs_url=None, redoc_url=None)
+        app.mount("/web", StaticFiles(directory=str(WEB_DIR)), name="web")
+        app.mount("/data", StaticFiles(directory=str(DATA_DIR)), name="data")
+        app.mount("/audio", StaticFiles(directory=str(AUDIO_DIR)), name="audio")
+        if OFFICIAL_MEDIA_DIR.is_dir():
+            app.mount("/media/official", StaticFiles(directory=str(OFFICIAL_MEDIA_DIR)), name="media-official")
+
+        @app.get("/")
+        def index():
+            html = (WEB_DIR / "index.html").read_text(encoding="utf-8")
+            html = html.replace("</body>", f"{DESKTOP_BRIDGE_SCRIPT}\n</body>")
+            return HTMLResponse(html)
+
+        @app.get("/desktop/popup.html")
+        def popup_page():
+            return FileResponse(DESKTOP_DIR / "popup.html", media_type="text/html")
+
+        @app.get("/api/catalog")
+        def catalog():
+            return FileResponse(DATA_DIR / "catalog.json", media_type="application/json")
+
+        @app.get("/api/health")
+        def health():
+            return {"ok": True, "desktop": True}
+
+        @app.get("/api/tts")
+        async def synthesize(
+            text: str = Query(..., min_length=1, max_length=200),
+            voice: str = Query("nanami"),
+            rate: int = Query(0, ge=-30, le=30),
+        ):
+            voice_name = "vi-VN-HoaiMyNeural" if voice == "vi" else "ja-JP-NanamiNeural"
+            key = hashlib.sha1(f"{voice_name}|{rate}|{text}".encode("utf-8")).hexdigest()
+            cached = TTS_CACHE_DIR / f"{key}.mp3"
+            if not cached.is_file():
+                try:
+                    rate_str = f"{rate:+d}%"
+                    comm = edge_tts.Communicate(text, voice_name, rate=rate_str)
+                    await comm.save(str(cached))
+                except Exception as exc:
+                    return JSONResponse({"error": f"TTS lỗi: {exc}"}, status_code=502)
+            return FileResponse(
+                cached,
+                media_type="audio/mpeg",
+                headers={"Cache-Control": "public, max-age=31536000, immutable"},
+            )
+
+        @app.get("/api/desktop/audio/status")
+        def audio_status():
+            return JSONResponse(self.audio_manager.status())
+
+        @app.post("/api/desktop/audio/start")
+        def audio_start():
+            self.audio_manager.start()
+            return {"ok": True}
+
+        @app.post("/api/desktop/audio/retry")
+        def audio_retry():
+            self.audio_manager.retry()
+            return {"ok": True}
+
+        @app.post("/api/desktop/notify")
+        async def desktop_notify(request: Request):
+            body = await request.json()
+            raw = body.get("payload", "{}")
+            payload = json.loads(raw) if isinstance(raw, str) else (raw or {})
+            self.show_popup(payload)
+            return {"ok": True}
+
+        @app.post("/api/desktop/popup-action")
+        async def popup_action(request: Request):
+            body = await request.json()
+            act = body.get("type")
+            if act == "close":
+                if self.popup_win:
+                    hide_popup_window(self.popup_win)
+            elif act == "mark":
+                mark_action = body.get("markAction", "")
+                mark_key = body.get("markKey", "")
+                if self.main_win and mark_action and mark_key:
+                    self.main_win.evaluate_js(
+                        f"window.__desktopNotiAction && window.__desktopNotiAction({json.dumps(mark_action)}, {json.dumps(mark_key)})"
+                    )
+                if self.popup_win:
+                    hide_popup_window(self.popup_win)
+            elif act == "open":
+                target = body.get("payload") or (self.last_payload or {}).get("payload") or {}
+                if self.popup_win:
+                    hide_popup_window(self.popup_win)
+                self.show_main()
+                if self.main_win and target:
+                    self.main_win.evaluate_js(
+                        f"window.__desktopNotiOpen && window.__desktopNotiOpen({json.dumps(target)})"
+                    )
+            elif act == "next":
+                if self.main_win:
+                    self.main_win.evaluate_js("window.__desktopNotiNext && window.__desktopNotiNext()")
+            return {"ok": True}
+
+        return app
+
+    def show_main(self) -> None:
+        if not self.main_win:
+            return
+        try:
+            self.main_win.show()
+            self.main_win.restore()
+        except Exception:
+            pass
+
+    def show_popup(self, payload: dict) -> None:
+        self.last_payload = payload
+        if not self.popup_win:
+            return
+        is_kanji = payload.get("topic") == "kanji"
+        width = 410
+        height = 490 if is_kanji else 255
+
+        def _do():
+            try:
+                self.popup_win.resize(width, height)
+                position_popup_no_activate(width, height)
+                self.popup_win.evaluate_js(f"window.showNotification({json.dumps(payload)})")
+            except Exception:
+                pass
+
+        threading.Thread(target=_do, daemon=True).start()
+
+    def start_server(self) -> None:
+        api = self.create_fastapi()
+        config = uvicorn.Config(
+            api, host="127.0.0.1", port=self.port, log_level="warning", access_log=False
+        )
+        server = uvicorn.Server(config)
+        threading.Thread(target=server.run, name="susumu-http", daemon=True).start()
+
+    def start_tray(self) -> None:
+        icon_path = WEB_DIR / "favicon-192.png"
+        image = Image.open(icon_path) if icon_path.is_file() else Image.new("RGBA", (64, 64), (178, 59, 46, 255))
+
+        def on_open(_icon, _item):
+            self.show_main()
+
+        def on_notify_now(_icon, _item):
+            if self.main_win:
+                self.main_win.evaluate_js("window.__desktopNotiNext && window.__desktopNotiNext()")
+
+        def on_autostart(_icon, _item):
+            toggle_autostart()
+
+        def on_quit(_icon, _item):
+            self.quitting = True
+            self.audio_manager.stop()
+            try:
+                if self.tray_icon:
+                    self.tray_icon.stop()
+            except Exception:
+                pass
+            try:
+                if self.popup_win:
+                    self.popup_win.destroy()
+            except Exception:
+                pass
+            try:
+                if self.main_win:
+                    self.main_win.destroy()
+            except Exception:
+                pass
+
+        menu = pystray.Menu(
+            pystray.MenuItem("Mở Susumu", on_open, default=True),
+            pystray.MenuItem("Gửi thông báo ngay", on_notify_now),
+            pystray.MenuItem(
+                "Khởi động cùng Windows",
+                on_autostart,
+                checked=lambda _item: is_autostart_enabled(),
+            ),
+            pystray.Menu.SEPARATOR,
+            pystray.MenuItem("Thoát hẳn", on_quit),
+        )
+        self.tray_icon = pystray.Icon("Susumu", image, "Susumu — Học tiếng Nhật", menu)
+        threading.Thread(target=self.tray_icon.run, name="susumu-tray", daemon=True).start()
+
+    def run(self) -> None:
+        self.start_server()
+        # Chờ HTTP server sẵn sàng
+        for _ in range(40):
+            try:
+                with socket.create_connection(("127.0.0.1", self.port), timeout=0.2):
+                    break
+            except OSError:
+                time.sleep(0.05)
+
+        self.main_win = webview.create_window(
+            MAIN_TITLE,
+            f"{self.base_url}/",
+            width=1200,
+            height=820,
+            min_size=(420, 620),
+            resizable=True,
+        )
+        self.popup_win = webview.create_window(
+            POPUP_TITLE,
+            f"{self.base_url}/desktop/popup.html",
+            width=410,
+            height=490,
+            frameless=True,
+            on_top=True,
+            hidden=True,
+            resizable=False,
+        )
+
+        def on_main_closing():
+            if self.quitting:
+                return True
+            try:
+                self.main_win.hide()
+            except Exception:
+                pass
+            return False
+
+        self.main_win.events.closing += on_main_closing
+
+        def on_started():
+            self.start_tray()
+            # Tự động bắt đầu tải gói audio thiếu sau khi mở app
+            if not self.audio_manager.all_ready():
+                self.audio_manager.start()
+
+        webview.start(
+            on_started,
+            gui="edgechromium",
+            private_mode=False,
+            storage_path=str(WEBVIEW_STORAGE_DIR),
+        )
+
+
+def main() -> int:
+    app = SusumuDesktopApp()
+    app.run()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
