@@ -434,6 +434,23 @@
         scheduleHide(currentPayload.topic === 'kanji' ? 12000 : 8000);
       }
     });
+
+    window.loadLatestNotification = async function loadLatestNotification() {
+      try {
+        const res = await fetch('/api/desktop/popup-current', { cache: 'no-store' });
+        if (!res.ok) return false;
+        const data = await res.json();
+        if (data && (data.title || data.head || data.topic)) {
+          await window.showNotification(data);
+          return true;
+        }
+      } catch (_) {}
+      return false;
+    };
+
+    window.addEventListener('DOMContentLoaded', () => {
+      void window.loadLatestNotification();
+    });
   </script>
 </body>
 </html>

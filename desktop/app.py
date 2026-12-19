@@ -128,7 +128,13 @@ def toggle_autostart() -> bool:
                 except FileNotFoundError:
                     pass
                 return False
-            exe_cmd = f'"{sys.executable}"' if FROZEN else f'"{sys.executable}" "{Path(__file__).resolve()}"'
+            if FROZEN:
+                exe_cmd = f'"{sys.executable}"'
+            else:
+                py_exe = Path(sys.executable)
+                pyw = py_exe.with_name("pythonw.exe")
+                runner = pyw if pyw.is_file() else py_exe
+                exe_cmd = f'"{runner}" "{Path(__file__).resolve()}"'
             winreg.SetValueEx(key, "Susumu", 0, winreg.REG_SZ, exe_cmd)
             return True
     except OSError:
@@ -141,16 +147,47 @@ def get_work_area() -> tuple[int, int, int, int]:
     return rect.left, rect.top, rect.right, rect.bottom
 
 
-def position_popup_no_activate(width: int, height: int) -> None:
+def get_popup_hwnd(popup_win) -> int:
+    try:
+        native = getattr(popup_win, "native", None)
+        if native is not None and hasattr(native, "Handle"):
+            return int(native.Handle.ToInt64())
+    except Exception:
+        pass
+    return int(ctypes.windll.user32.FindWindowW(None, POPUP_TITLE) or 0)
+
+
+def get_dpi_scale(hwnd: int) -> float:
+    try:
+        dpi = ctypes.windll.user32.GetDpiForWindow(hwnd)
+        if dpi and dpi > 0:
+            return float(dpi) / 96.0
+    except Exception:
+        pass
+    return 1.0
+
+
+def apply_popup_no_activate_style(popup_win) -> int:
     user32 = ctypes.windll.user32
-    hwnd = user32.FindWindowW(None, POPUP_TITLE)
+    hwnd = get_popup_hwnd(popup_win)
+    if hwnd:
+        ex_style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
+        user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+    return hwnd
+
+
+def position_popup_no_activate(popup_win, width_dip: int, height_dip: int) -> None:
+    user32 = ctypes.windll.user32
+    hwnd = apply_popup_no_activate_style(popup_win)
     if not hwnd:
         return
-    ex_style = user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-    user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+    scale = get_dpi_scale(hwnd)
+    width = int(round(width_dip * scale))
+    height = int(round(height_dip * scale))
+    margin = int(round(16 * scale))
     left, top, right, bottom = get_work_area()
-    x = max(left + 8, right - width - 16)
-    y = max(top + 8, bottom - height - 16)
+    x = max(left + 8, right - width - margin)
+    y = max(top + 8, bottom - height - margin)
     user32.SetWindowPos(
         hwnd,
         HWND_TOPMOST,
@@ -165,7 +202,7 @@ def position_popup_no_activate(width: int, height: int) -> None:
 
 def hide_popup_window(popup_win) -> None:
     try:
-        hwnd = ctypes.windll.user32.FindWindowW(None, POPUP_TITLE)
+        hwnd = get_popup_hwnd(popup_win)
         if hwnd:
             ctypes.windll.user32.ShowWindow(hwnd, SW_HIDE)
         else:
@@ -188,6 +225,7 @@ class SusumuDesktopApp:
         self.popup_win = None
         self.tray_icon = None
         self.quitting = False
+        self.popup_ready = False
         self.last_payload: dict | None = None
 
     def create_fastapi(self) -> FastAPI:
@@ -252,6 +290,10 @@ class SusumuDesktopApp:
             self.audio_manager.retry()
             return {"ok": True}
 
+        @app.get("/api/desktop/popup-current")
+        def popup_current():
+            return JSONResponse(self.last_payload or {})
+
         @app.post("/api/desktop/notify")
         async def desktop_notify(request: Request):
             body = await request.json()
@@ -301,23 +343,27 @@ class SusumuDesktopApp:
         except Exception:
             pass
 
-    def show_popup(self, payload: dict) -> None:
-        self.last_payload = payload
+    def _display_popup(self, payload: dict) -> None:
         if not self.popup_win:
             return
         is_kanji = payload.get("topic") == "kanji"
-        width = 410
-        height = 490 if is_kanji else 255
+        width_dip = 410
+        height_dip = 490 if is_kanji else 260
 
         def _do():
             try:
-                self.popup_win.resize(width, height)
-                position_popup_no_activate(width, height)
-                self.popup_win.evaluate_js(f"window.showNotification({json.dumps(payload)})")
+                self.popup_win.evaluate_js("window.loadLatestNotification && window.loadLatestNotification()")
+                time.sleep(0.14)
+                position_popup_no_activate(self.popup_win, width_dip, height_dip)
             except Exception:
                 pass
 
         threading.Thread(target=_do, daemon=True).start()
+
+    def show_popup(self, payload: dict) -> None:
+        self.last_payload = payload
+        if self.popup_ready:
+            self._display_popup(payload)
 
     def start_server(self) -> None:
         api = self.create_fastapi()
@@ -395,13 +441,24 @@ class SusumuDesktopApp:
         self.popup_win = webview.create_window(
             POPUP_TITLE,
             f"{self.base_url}/desktop/popup.html",
+            x=-3200,
+            y=-3200,
             width=410,
             height=490,
             frameless=True,
             on_top=True,
-            hidden=True,
+            hidden=False,
             resizable=False,
         )
+
+        def on_popup_loaded():
+            self.popup_ready = True
+            apply_popup_no_activate_style(self.popup_win)
+            hide_popup_window(self.popup_win)
+            if self.last_payload:
+                self._display_popup(self.last_payload)
+
+        self.popup_win.events.loaded += on_popup_loaded
 
         def on_main_closing():
             if self.quitting:
