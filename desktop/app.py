@@ -72,6 +72,8 @@ _user32.GetDpiForWindow.argtypes = [wintypes.HWND]
 _user32.GetDpiForWindow.restype = wintypes.UINT
 _user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
 _user32.GetWindowRect.restype = wintypes.BOOL
+_user32.IsWindowVisible.argtypes = [wintypes.HWND]
+_user32.IsWindowVisible.restype = wintypes.BOOL
 _user32.SystemParametersInfoW.argtypes = [wintypes.UINT, wintypes.UINT, ctypes.c_void_p, wintypes.UINT]
 _user32.SystemParametersInfoW.restype = wintypes.BOOL
 
@@ -197,7 +199,10 @@ def apply_popup_no_activate_style(popup_win) -> int:
     hwnd = get_popup_hwnd(popup_win)
     if hwnd:
         ex_style = _user32.GetWindowLongW(hwnd, GWL_EXSTYLE)
-        _user32.SetWindowLongW(hwnd, GWL_EXSTYLE, ex_style | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)
+        # Chỉ giữ WS_EX_TOOLWINDOW (bỏ WS_EX_NOACTIVATE) để WebView2 nhận click chuột bình thường;
+        # việc không cướp focus khi hiện lên đã được xử lý bằng SWP_NOACTIVATE / SW_SHOWNOACTIVATE.
+        new_style = (ex_style | WS_EX_TOOLWINDOW) & ~WS_EX_NOACTIVATE
+        _user32.SetWindowLongW(hwnd, GWL_EXSTYLE, new_style)
     return hwnd
 
 
@@ -367,30 +372,41 @@ class SusumuDesktopApp:
         async def popup_action(request: Request):
             body = await request.json()
             act = body.get("type")
+            LOG.info("popup_action %s", body)
             if act == "close":
                 if self.popup_win:
                     hide_popup_window(self.popup_win)
             elif act == "mark":
                 mark_action = body.get("markAction", "")
                 mark_key = body.get("markKey", "")
-                if self.main_win and mark_action and mark_key:
-                    self.main_win.evaluate_js(
-                        f"window.__desktopNotiAction && window.__desktopNotiAction({json.dumps(mark_action)}, {json.dumps(mark_key)})"
-                    )
                 if self.popup_win:
                     hide_popup_window(self.popup_win)
+                if self.main_win and mark_action and mark_key:
+                    threading.Thread(
+                        target=lambda: self.main_win.evaluate_js(
+                            f"window.__desktopNotiAction && window.__desktopNotiAction({json.dumps(mark_action)}, {json.dumps(mark_key)})"
+                        ),
+                        daemon=True,
+                    ).start()
             elif act == "open":
                 target = body.get("payload") or (self.last_payload or {}).get("payload") or {}
                 if self.popup_win:
                     hide_popup_window(self.popup_win)
-                self.show_main()
-                if self.main_win and target:
-                    self.main_win.evaluate_js(
-                        f"window.__desktopNotiOpen && window.__desktopNotiOpen({json.dumps(target)})"
-                    )
+                def _open():
+                    self.show_main()
+                    if self.main_win and target:
+                        self.main_win.evaluate_js(
+                            f"window.__desktopNotiOpen && window.__desktopNotiOpen({json.dumps(target)})"
+                        )
+                threading.Thread(target=_open, daemon=True).start()
             elif act == "next":
                 if self.main_win:
-                    self.main_win.evaluate_js("window.__desktopNotiNext && window.__desktopNotiNext()")
+                    threading.Thread(
+                        target=lambda: self.main_win.evaluate_js(
+                            "window.__desktopNotiNext && window.__desktopNotiNext()"
+                        ),
+                        daemon=True,
+                    ).start()
             return {"ok": True}
 
         return app
@@ -551,6 +567,7 @@ class SusumuDesktopApp:
                         "head": "日",
                         "title": "日",
                         "theme": "kem",
+                        "kanjiStrokes": True,
                         "audioText": "にち",
                         "card": {"char": "日", "hanviet": "NHẬT"},
                         "payload": {"bookId": "minna-1", "lessonNo": 1},
@@ -559,12 +576,38 @@ class SusumuDesktopApp:
                     time.sleep(1.5)
                     rect = get_popup_rect(self.popup_win)
                     work = get_work_area()
-                    info = self.popup_win.evaluate_js(
+                    info_strokes = self.popup_win.evaluate_js(
                         "({hasSvg: !!document.querySelector('#strokeHost svg'), "
                         "examples: document.querySelectorAll('.ex-row').length, "
                         "bodyLen: (document.getElementById('body')?.innerText || '').length})"
                     )
-                    print(f"TEST_RESULT bridge_ok={bridge_ok} work={work} rect={rect} info={info}")
+                    self.show_popup({
+                        "topic": "kanji",
+                        "section": "Kanji",
+                        "head": "日",
+                        "title": "日",
+                        "theme": "kem",
+                        "kanjiStrokes": False,
+                        "audioText": "にち",
+                        "card": {"char": "日", "hanviet": "NHẬT"},
+                        "payload": {"bookId": "minna-1", "lessonNo": 1},
+                        "metaLines": ["Minna 1 · Bài 1"],
+                    })
+                    time.sleep(1.0)
+                    info_plain = self.popup_win.evaluate_js(
+                        "({hasSvg: !!document.querySelector('#strokeHost svg'), "
+                        "examples: document.querySelectorAll('.ex-row').length})"
+                    )
+                    hwnd = get_popup_hwnd(self.popup_win)
+                    vis_before = bool(_user32.IsWindowVisible(hwnd)) if hwnd else None
+                    self.popup_win.evaluate_js("document.getElementById('closeBtn').click()")
+                    time.sleep(0.5)
+                    vis_after = bool(_user32.IsWindowVisible(hwnd)) if hwnd else None
+                    print(
+                        f"TEST_RESULT bridge_ok={bridge_ok} work={work} rect={rect} "
+                        f"strokes={info_strokes} plain={info_plain} "
+                        f"vis_before={vis_before} vis_after={vis_after}"
+                    )
                     self.quitting = True
                     try:
                         if self.tray_icon:

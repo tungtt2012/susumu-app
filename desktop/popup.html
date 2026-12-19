@@ -325,9 +325,10 @@
         </div>`;
       }).join('');
 
+      const showStrokes = candidate.kanjiStrokes !== false;
       bodyEl.innerHTML = `
         <div class="kanji-head">
-          <div class="stroke-wrap" id="strokeHost" title="Bấm để vẽ lại nét">
+          <div class="stroke-wrap" id="strokeHost" style="cursor:${showStrokes ? 'pointer' : 'default'}" ${showStrokes ? 'title="Bấm để vẽ lại nét"' : ''}>
             <span class="stroke-fallback jp">${esc(char)}</span>
           </div>
           <div class="kanji-meta">
@@ -352,16 +353,18 @@
         });
       });
 
-      const rawSvg = full.svg || (char ? char.codePointAt(0).toString(16).padStart(5, '0') : '');
-      const svgName = rawSvg ? (rawSvg.endsWith('.svg') ? rawSvg : `${rawSvg}.svg`) : '';
-      if (svgName) {
-        try {
-          const res = await fetch(`/data/kanji_svg/${svgName}`);
-          if (res.ok) {
-            const svgText = await res.text();
-            playSvgStrokes(document.getElementById('strokeHost'), svgText);
-          }
-        } catch (_) {}
+      if (showStrokes) {
+        const rawSvg = full.svg || (char ? char.codePointAt(0).toString(16).padStart(5, '0') : '');
+        const svgName = rawSvg ? (rawSvg.endsWith('.svg') ? rawSvg : `${rawSvg}.svg`) : '';
+        if (svgName) {
+          try {
+            const res = await fetch(`/data/kanji_svg/${svgName}`);
+            if (res.ok) {
+              const svgText = await res.text();
+              playSvgStrokes(document.getElementById('strokeHost'), svgText);
+            }
+          } catch (_) {}
+        }
       }
     }
 

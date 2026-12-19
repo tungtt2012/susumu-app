@@ -3,7 +3,7 @@
 [Setup]
 AppId={{9E5C7C4B-4F3A-4C6C-9D81-7F6E54D0B2A1}
 AppName=Susumu — Học tiếng Nhật
-AppVersion=1.2.0
+AppVersion=1.2.2
 AppPublisher=Susumu
 AppPublisherURL=https://github.com/tungtt2012/susumu-desktop
 DefaultDirName={localappdata}\Programs\Susumu
