@@ -49,12 +49,35 @@ Vào trang **[Releases](https://github.com/tungtt2012/susumu-app/releases/latest
 - Đánh dấu **Đã thuộc (✓)** và **Khó nhớ (★)** để lọc riêng những từ/chữ hay quên khi ôn tập.
 
 ### 6. Nhắc học thông minh
-- **Trên Windows:** Thẻ nhắc học nhỏ gọn ở góc màn hình theo tần suất và khung giờ bạn chọn; hỗ trợ chọn **4 góc màn hình**, bật/tắt **nét vẽ Kanji**, xem đầy đủ ví dụ & bấm nghe ngay trên thông báo, chuyển nhanh **Thẻ trước / Thẻ tiếp**, chạy ngầm ở khay hệ thống và khởi động cùng Windows.
+- **Trên Windows:** Thẻ nhắc học nhỏ gọn ở góc màn hình theo tần suất và khung giờ bạn chọn; hỗ trợ chọn **4 góc màn hình**, tùy chỉnh **thời gian hiển thị thông báo** (5–60 giây; mặc định 12 giây, Kanji 18 giây), bật/tắt **nét vẽ Kanji**, xem đầy đủ ví dụ & bấm nghe ngay trên thông báo, chuyển nhanh **Thẻ trước / Thẻ tiếp**, chạy ngầm ở khay hệ thống và khởi động cùng Windows.
 - **Trên Android:** Thông báo nhắc học định kỳ kèm thẻ Kanji trực quan, nút đánh dấu nhanh *Đã thuộc / Khó nhớ* và chuyển **Thẻ trước / Thẻ tiếp** ngay trên thông báo.
 
 ### 7. Giao diện dịu mắt & Tìm kiếm toàn bộ
 - **8 chủ đề sáng/tối:** Kem giấy, Anh đào, Matcha, Biển nhạt, Khoai môn, Mực sumi, Rêu đậm, Chocolate.
 - **Tìm kiếm toàn bộ (🔍):** Tìm nhanh bất kỳ từ vựng, Kanji, mẫu ngữ pháp hay câu ví dụ nào và nhảy thẳng tới đúng bài học chỉ với một cú bấm.
+
+---
+
+## Ảnh preview giao diện
+
+### Windows
+![Giao diện Windows](preview/windows-main.png)
+
+### Android
+<img src="preview/apk-main.png" width="340" alt="Giao diện Android">
+
+### Thông báo nhắc học (noti)
+<table>
+<tr>
+<td align="center"><b>Windows</b><br><img src="preview/windows-noti.png" width="360" alt="Thông báo nhắc học trên Windows"></td>
+<td align="center"><b>Android (APK)</b><br><img src="preview/apk-noti.png" width="360" alt="Thông báo nhắc học trên Android"></td>
+</tr>
+</table>
+
+**Cài đặt thông báo trên Windows** — vị trí góc màn hình, thời gian hiển thị, khung giờ, nét vẽ Kanji:
+
+<img src="preview/windows-noti-settings.png" width="760" alt="Cài đặt thông báo trên Windows">
+
 
 ---
 
