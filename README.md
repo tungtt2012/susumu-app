@@ -53,6 +53,7 @@ Vào trang **[Releases](https://github.com/tungtt2012/susumu-app/releases/latest
 - **Trên Android:** Thông báo nhắc học định kỳ kèm thẻ Kanji trực quan, nút đánh dấu nhanh *Đã thuộc / Khó nhớ* và chuyển **Thẻ trước / Thẻ tiếp** ngay trên thông báo.
 
 ### 7. Giao diện dịu mắt & Tìm kiếm toàn bộ
+- **Thanh tiêu đề desktop kiểu VS Code (Windows):** gộp nút thu nhỏ / phóng to – khôi phục / đóng vào topbar, kéo cửa sổ từ vùng trống topbar, nhấp đúp để phóng to, kéo mép/góc để đổi kích thước và thanh cuộn mảnh dạng overlay.
 - **8 chủ đề sáng/tối:** Kem giấy, Anh đào, Matcha, Biển nhạt, Khoai môn, Mực sumi, Rêu đậm, Chocolate.
 - **Tìm kiếm toàn bộ (🔍):** Tìm nhanh bất kỳ từ vựng, Kanji, mẫu ngữ pháp hay câu ví dụ nào và nhảy thẳng tới đúng bài học chỉ với một cú bấm.
 
