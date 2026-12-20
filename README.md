@@ -2,6 +2,9 @@
 
 **Susumu** là ứng dụng học tiếng Nhật toàn diện trên **Windows** và **Android**, giúp bạn tự học từ trình độ nhập môn **N5** đến cao cấp **N1** hoàn toàn **offline** (sau lần tải âm thanh đầu tiên).
 
+- **Trang chủ:** https://tungtt2012.github.io/
+- **Chính sách bảo mật:** https://tungtt2012.github.io/privacy.html
+
 ---
 
 ## Tải về & Cài đặt
